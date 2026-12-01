@@ -1,7 +1,7 @@
 # Imagen de desarrollo (devcontainer, target dev-environment). La imagen de
 # producción es OCI-Nix: infrastructure/image.nix vía scripts/build-image.sh —
 # devenv.lock es la única fuente de verdad del runtime de prod.
-FROM dunglas/frankenphp:1.13.3-php8.5-trixie AS dependencies
+FROM dunglas/frankenphp:1.14.0-php8.5-trixie AS dependencies
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
