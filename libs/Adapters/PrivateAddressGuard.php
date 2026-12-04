@@ -77,11 +77,11 @@ final class PrivateAddressGuard
     {
         // Resolver warnings on malformed hostnames are expected (attacker
         // input); suppress them and keep the fail-closed empty result.
-        \Laminas\Stdlib\ErrorHandler::start();
+        \set_error_handler(static fn (): bool => true, \E_WARNING);
         try {
             $records = \dns_get_record($host, \DNS_A | \DNS_AAAA);
         } finally {
-            \Laminas\Stdlib\ErrorHandler::stop();
+            \restore_error_handler();
         }
         if (! \is_array($records)) {
             return [];
