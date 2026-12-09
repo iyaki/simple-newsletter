@@ -91,6 +91,7 @@ pkgs.dockerTools.buildImage {
       caddyfile
       frankenphpProd
       phpProd # CLI: docker exec ... php bin/send-newsletters.php (cron)
+      pkgs.curl # healthcheck del compose: curl --location --fail http://localhost
       pkgs.cacert
     ];
   };
