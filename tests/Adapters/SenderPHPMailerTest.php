@@ -222,4 +222,58 @@ test(
     },
 );
 
+test(
+    'one-click unsubscribe headers reach the wire and do not leak into the next email',
+    /** @throws PHPMailerException|EndUserException */ function (): void {
+        // Real PHPMailer; only the SMTP transport is replaced by capturing the rendered message.
+        $mailer = new class (true) extends PHPMailer {
+            /** @var list<string> */
+            public array $sent = [];
 
+            #[\Override]
+            public function postSend(): bool
+            {
+                $this->sent[] = $this->getSentMIMEMessage();
+
+                return true;
+            }
+        };
+
+        $sender = new SenderPHPMailer(
+            new SmtpConfig(
+                host: 'smtp.example.com',
+                port: 587,
+                user: 'user',
+                password: 'secret',
+                from: 'from@example.com',
+                replyTo: 'reply@example.com',
+            ),
+            $mailer,
+        );
+
+        /** @var EmailInterface&\Mockery\MockInterface $newsletter */
+        $newsletter = \Mockery::mock(EmailInterface::class);
+        $newsletter->shouldReceive('recipient')->andReturn('first@example.com');
+        $newsletter->shouldReceive('subject')->andReturn('Newsletter');
+        $newsletter->shouldReceive('body')->andReturn('<p>Body</p>');
+        $newsletter->shouldReceive('headers')->andReturn([
+            'List-Unsubscribe' => '<https://example.com/cancel?a=1&b=2>',
+            'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
+        ]);
+
+        /** @var EmailInterface&\Mockery\MockInterface $confirmation */
+        $confirmation = \Mockery::mock(EmailInterface::class);
+        $confirmation->shouldReceive('recipient')->andReturn('second@example.com');
+        $confirmation->shouldReceive('subject')->andReturn('Confirm');
+        $confirmation->shouldReceive('body')->andReturn('<p>Confirm</p>');
+        $confirmation->shouldReceive('headers')->andReturn([]);
+
+        $sender->send($newsletter);
+        $sender->send($confirmation);
+
+        expect($mailer->sent[0] ?? '')
+            ->toContain("List-Unsubscribe: <https://example.com/cancel?a=1&b=2>\r\n")
+            ->toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n");
+        expect($mailer->sent[1] ?? '')->not->toContain('List-Unsubscribe');
+    },
+);
