@@ -206,6 +206,56 @@ docker compose logs simple-newsletter
 curl -f http://localhost:80/health
 ```
 
+## Outlook/Hotmail Deliverability
+
+Outgoing newsletters leave the app → `maddy:587` (DKIM-signed, HELO `mx.simple-newsletter.com`) → recipient MX, from IP `149.50.140.33`. Host Postfix is separate: it only handles local/cron mail and the `postmaster` mailbox below.
+
+### Symptom
+
+Hotmail/Outlook rejects the VPS IP with `550 5.7.1 ... S3150` (blocklist, IP reputation — not an authentication failure; auth rejections are `5.7.515`). Gmail and others accept. A rejected delivery does not advance `feeds.last_update`, so a stale `last_update` on a subscribed feed means a failed delivery. Check:
+
+```bash
+ssh simple-newsletter 'docker logs --timestamps --since 26h simple-newsletter 2>&1 | grep -E "550|S3150"'
+```
+
+### Mitigation (state as of 2026-12-23)
+
+1. **Microsoft delisting request** (ticket `01MAFBZEJPDRXEH1DH1AZC65BF`): marked "Mitigated" on 2026-12-22 (conditional, low daily limits, 24-48h propagation).
+2. **SNDS** (<https://sendersupport.olc.protection.outlook.com/snds>): the IP `149.50.140.33` was authorized by approving the request mailed to the postmaster address. Check *Filter result*, *Complaint rate* and *Trap hits* (data takes 24-48h to appear). Enable **JMRP** for the IP so complaints reach the postmaster mailbox.
+3. **DNS** (verified): SPF `v=spf1 include:_spf.mx.cloudflare.net ip4:149.50.140.33 ip6:2800:6c0:5::1081 ~all`, DKIM selector `default`, DMARC `p=quarantine; rua=mailto:me@iyaki.ar`. The app sends `List-Unsubscribe` + `List-Unsubscribe-Post: One-Click`.
+4. **Open to DonWeb**: PTR of both IPs is `vps-4071434-x.dattaweb.com` but Maddy HELOs as `mx.simple-newsletter.com`; ask DonWeb to set the PTR to `mx.simple-newsletter.com`.
+
+### Postmaster mailbox: `postmaster@vps-4071434-x.dattaweb.com`
+
+Microsoft (SNDS, support) mails this address, so the VPS must accept inbound SMTP for the FQDN.
+
+1. **Open inbound TCP 25 in the DonWeb control panel firewall** (rule: TCP/25, source `0.0.0.0/0`, plus `::/0` if IPv6 is filtered). The server itself has no firewall (`ufw` inactive, iptables INPUT ACCEPT); without the panel rule, connections to port 25 time out. Verify from outside (e.g. MXToolbox SMTP Test → `vps-4071434-x.dattaweb.com`): banner must be `220 vps-4071434-x ESMTP Postfix`.
+2. **Postfix** (host, not containerized): `mydestination` must include the FQDN, otherwise RCPT fails with `Relay access denied`:
+   ```bash
+   postconf -e 'mydestination = $myhostname, vps-4071434-x.dattaweb.com, vps-4071434-x, localhost.localdomain, localhost'
+   postfix reload
+   ```
+   Already set: `myhostname = vps-4071434-x`, `relayhost = [200.58.104.74]:25` (DonWeb relay), `smtpd_relay_restrictions = permit_mynetworks permit_sasl_authenticated defer_unauth_destination` (not an open relay).
+3. **Alias**: keep the mail on the server; do not forward it to Gmail. DonWeb's relay rejects forwarded Microsoft mail as spam (`550-5.7.1 High probability of spam (16.1)`), the bounce is sent back to Microsoft and the message is lost.
+   ```bash
+   sed -i '/^postmaster:/d' /etc/aliases
+   echo 'postmaster: root' >> /etc/aliases
+   newaliases
+   ```
+4. **Read it**: messages land in `/var/mail/root` (shared with cron output):
+   ```bash
+   grep -n "^From " /var/mail/root | grep -i outlooksupport
+   sed -n '<line>,$p' /var/mail/root | less
+   ```
+5. **Verify**:
+   ```bash
+   postmap -q postmaster hash:/etc/aliases   # root
+   grep -E "to=<postmaster@vps-4071434-x.dattaweb.com>" /var/log/mail.log | tail
+   ```
+   `status=sent (delivered to mailbox)` is success.
+
+If inbound port 25 cannot be opened, use `postmaster@simple-newsletter.com` with a forward at the DNS/mail provider instead.
+
 ## Rollback
 
 If deployment fails:
