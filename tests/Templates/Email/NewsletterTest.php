@@ -44,6 +44,20 @@ test('Newsletter body contains post uri and cancellation uri', function (): void
     expect($body)->toContain('<p>content html</p>');
 });
 
+test('Newsletter exposes RFC 8058 one-click unsubscribe headers', function (): void {
+    $subscription = new Subscription('https://example.com/feed', 'user@example.com');
+    $feed = new Feed(
+        new FeedMetadata('https://example.com/feed', 'Blog Title', 'https://example.com', new \DateTimeImmutable()),
+    );
+    $post = new Post('https://example.com/post', 'Post Title', '<p>content html</p>');
+    $newsletter = new Newsletter($subscription, $feed, [$post], 'https://example.com/cancel?a=1&b=2');
+
+    expect($newsletter->headers())->toBe([
+        'List-Unsubscribe' => '<https://example.com/cancel?a=1&b=2>',
+        'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
+    ]);
+});
+
 test('Newsletter appends utm with ampersand when post uri already has query string', function (): void {
     $subscription = new Subscription('https://example.com/feed', 'user@example.com');
     $feed = new Feed(

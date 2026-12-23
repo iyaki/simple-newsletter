@@ -27,6 +27,12 @@ final readonly class SubscriptionConfirmation implements EmailInterface
     }
 
     #[\Override]
+    public function headers(): array
+    {
+        return [];
+    }
+
+    #[\Override]
     public function body(): string
     {
         $esc = static fn (string $value): string => \htmlspecialchars($value, \ENT_QUOTES | \ENT_SUBSTITUTE, encoding: 'UTF-8');

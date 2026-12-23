@@ -63,6 +63,9 @@ final readonly class SenderPHPMailer
             $this->mailer->Subject = $template->subject();
             $this->mailer->isHTML();
             $this->mailer->Body = $template->body();
+            foreach ($template->headers() as $name => $value) {
+                $this->mailer->addCustomHeader($name, $value);
+            }
 
             $this->mailer->send();
         } catch (\Exception $exception) {
@@ -80,6 +83,7 @@ final readonly class SenderPHPMailer
         } finally {
             $this->mailer->clearAllRecipients();
             $this->mailer->clearAttachments();
+            $this->mailer->clearCustomHeaders();
             $this->mailer->Subject = '';
             $this->mailer->Body = '';
         }

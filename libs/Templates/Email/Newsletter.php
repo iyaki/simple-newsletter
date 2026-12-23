@@ -37,6 +37,17 @@ final readonly class Newsletter implements EmailInterface
         return $title . ' - ' . $this->feed->getTitle();
     }
 
+    // RFC 8058 one-click: the cancellation endpoint reads its params from the
+    // query string, so a mail client's POST to this same URL works unchanged.
+    #[\Override]
+    public function headers(): array
+    {
+        return [
+            'List-Unsubscribe' => '<' . $this->cancellationURI . '>',
+            'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
+        ];
+    }
+
     #[\Override]
     public function body(): string
     {
