@@ -12,4 +12,7 @@ interface EmailInterface
     public function subject(): string;
 
     public function body(): string;
+
+    /** @return array<string, string> Extra message headers, name => value. */
+    public function headers(): array;
 }

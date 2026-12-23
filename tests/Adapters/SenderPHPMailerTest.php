@@ -100,13 +100,20 @@ test(
         $email->shouldReceive('recipient')->andReturn('test@example.com');
         $email->shouldReceive('subject')->andReturn('Test Subject');
         $email->shouldReceive('body')->andReturn('<p>Body content</p>');
+        $email->shouldReceive('headers')->andReturn([
+            'List-Unsubscribe' => '<https://example.com/cancel>',
+            'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
+        ]);
 
         // Send-method expectations
         $mailer->shouldReceive('addAddress')->with('test@example.com')->once();
         $mailer->shouldReceive('isHTML')->once();
+        $mailer->shouldReceive('addCustomHeader')->with('List-Unsubscribe', '<https://example.com/cancel>')->once();
+        $mailer->shouldReceive('addCustomHeader')->with('List-Unsubscribe-Post', 'List-Unsubscribe=One-Click')->once();
         $mailer->shouldReceive('send')->once();
         $mailer->shouldReceive('clearAllRecipients')->once();
         $mailer->shouldReceive('clearAttachments')->once();
+        $mailer->shouldReceive('clearCustomHeaders')->once();
 
         $sender->send($email);
     },
@@ -138,6 +145,7 @@ test(
         $email->shouldReceive('recipient')->andReturn('test@example.com');
         $email->shouldReceive('subject')->andReturn("Jim Nielsen's Blog - Artículos diarios | iyaki");
         $email->shouldReceive('body')->andReturn('<p>Contenido con caracteres especiales: ñ, é, á, ó, í, ú</p>');
+        $email->shouldReceive('headers')->andReturn([]);
 
         // Send-method expectations
         $mailer->shouldReceive('addAddress')->with('test@example.com')->once();
@@ -145,6 +153,7 @@ test(
         $mailer->shouldReceive('send')->once();
         $mailer->shouldReceive('clearAllRecipients')->once();
         $mailer->shouldReceive('clearAttachments')->once();
+        $mailer->shouldReceive('clearCustomHeaders')->once();
 
         $sender->send($email);
 
@@ -179,6 +188,7 @@ test(
         $email->shouldReceive('recipient')->twice()->andReturn('first@example.com', 'second@example.com');
         $email->shouldReceive('subject')->twice()->andReturn('Test Subject');
         $email->shouldReceive('body')->twice()->andReturn('<p>Body content</p>');
+        $email->shouldReceive('headers')->twice()->andReturn([]);
 
         $mailer->shouldReceive('addAddress')->with('first@example.com')->once();
         $mailer->shouldReceive('addAddress')->with('second@example.com')->once();
@@ -197,6 +207,7 @@ test(
         // successful send, so no recipient from a previous send leaks in.
         $mailer->shouldReceive('clearAllRecipients')->twice();
         $mailer->shouldReceive('clearAttachments')->twice();
+        $mailer->shouldReceive('clearCustomHeaders')->twice();
 
         $caught = null;
         try {
