@@ -215,7 +215,7 @@ Outgoing newsletters leave the app → `maddy:587` (DKIM-signed, HELO `mx.simple
 Hotmail/Outlook rejects the VPS IP with `550 5.7.1 ... S3150` (blocklist, IP reputation — not an authentication failure; auth rejections are `5.7.515`). Gmail and others accept. A rejected delivery does not advance `feeds.last_update`, so a stale `last_update` on a subscribed feed means a failed delivery. Check:
 
 ```bash
-ssh simple-newsletter 'docker logs --timestamps --since 26h simple-newsletter 2>&1 | grep -E "550|S3150"'
+ssh simple-newsletter 'docker logs --timestamps --since 26h apps-maddy-1 2>&1 | grep -iE "hotmail|outlook"'
 ```
 
 ### Mitigation (state as of 2026-12-23)
