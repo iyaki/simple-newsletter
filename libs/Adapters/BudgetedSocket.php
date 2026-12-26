@@ -144,6 +144,12 @@ final class BudgetedSocket extends Socket
         // The deadline is not only checked here (laminas calls read() once per
         // request); the stream filter enforces it on every bucket so a
         // trickle origin cannot hold the single parent::read() loop open.
-        return parent::read();
+        try {
+            return parent::read();
+        } catch (\ErrorException $streamWarning) {
+            // Stream warnings (e.g. TLS reset by peer) are transport failures.
+            $this->close();
+            throw new AdapterRuntimeException($streamWarning->getMessage(), 0, $streamWarning);
+        }
     }
 }

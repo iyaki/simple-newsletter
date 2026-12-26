@@ -123,8 +123,14 @@ final readonly class FeedImporterLaminas
                 0,
                 $adapterException,
             );
-        } catch (\Laminas\Http\Exception\InvalidArgumentException $uriException) {
-            throw new EndUserException('Invalid Feed URI', 0, $uriException);
+        } catch (\Laminas\Http\Exception\InvalidArgumentException $malformedResponse) {
+            // The URI already passed PrivateAddressGuard; this is the origin
+            // answering with something that is not an HTTP response.
+            throw new EndUserException(
+                'The feed could not be loaded. Please check the URL and try again.',
+                0,
+                $malformedResponse,
+            );
         }
     }
 
