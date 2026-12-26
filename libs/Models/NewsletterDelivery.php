@@ -46,6 +46,7 @@ final readonly class NewsletterDelivery
                         $feedFailure instanceof EndUserException ? $feedFailure->reason() : $feedFailure->getMessage(),
                     ),
                     $feedFailure,
+                    self::feedTags($scheduledFeed),
                 );
             }
         }
@@ -78,9 +79,9 @@ final readonly class NewsletterDelivery
 
     /**
      * Fetch/parse failures are external conditions (site moved, broken XML,
-     * redirect to a private host), not app bugs: warning on the first
-     * failure, one error at the quarantine threshold, silence after — the
-     * daily retry probe stays invisible until the feed works again.
+     * redirect to a private host), not app bugs: server log on the first
+     * failure, a warning once the hourly retries are spent, one error at the
+     * escalation threshold, silence otherwise.
      *
      * @throws EndUserException when the failure counter itself cannot be written
      */
@@ -89,20 +90,34 @@ final readonly class NewsletterDelivery
         $consecutiveFailures = $this->feeds->recordFailedFetch($scheduledFeed);
 
         if ($consecutiveFailures === 1) {
+            \error_log(\sprintf('Feed %s failed to fetch or parse; retrying hourly: %s', $scheduledFeed->getUri(), $fetchFailure->getMessage()));
+        } elseif ($consecutiveFailures === Feeds::HOURLY_RETRIES + 1) {
             ErrorReporter::expected(
-                \sprintf('Feed %s failed to fetch or parse; retrying hourly: %s', $scheduledFeed->getUri(), $fetchFailure->getMessage()),
+                \sprintf('Feed %s still failing after the hourly retries; trying once a day: %s', $scheduledFeed->getUri(), $fetchFailure->getMessage()),
                 $fetchFailure,
+                self::feedTags($scheduledFeed),
             );
-        } elseif ($consecutiveFailures === Feeds::QUARANTINE_THRESHOLD) {
+        } elseif ($consecutiveFailures === Feeds::ESCALATION_THRESHOLD) {
             ErrorReporter::report(
                 \sprintf(
-                    'Feed %s failed %d consecutive fetches; quarantined — retrying daily until it succeeds',
+                    'Feed %s failed %d consecutive fetches; probably broken — still retrying daily',
                     $scheduledFeed->getUri(),
                     $consecutiveFailures,
                 ),
                 $fetchFailure,
+                self::feedTags($scheduledFeed),
             );
         }
+    }
+
+    /**
+     * Host only: a private feed URL can carry a token in its path or query.
+     *
+     * @return array<string, string>
+     */
+    private static function feedTags(Feed $feed): array
+    {
+        return ['feed_host' => (string) \parse_url($feed->getUri(), \PHP_URL_HOST)];
     }
 
     /**

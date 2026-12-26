@@ -26,7 +26,7 @@ Container.php (manual DI)      ← top-level wiring
 
 **Delivery** (hourly cron): `bin/send-newsletters.php` → `Container::delivery()` → `NewsletterDelivery::sendScheduled()` → `Feeds::getScheduled()` → `FeedImporterLaminas::fetchWithPosts()` → `Newsletter::sendPostsToSubscribers()` per subscriber → `Feeds::updateLastSentPost()`
 
-Feed fetching and caching (24h TTL) live in `libs/Models/Feeds.php`; broken feeds go to quarantine.
+Feed fetching and caching (24h TTL) live in `libs/Models/Feeds.php`; a failing feed gets a few hourly retries, then one attempt a day.
 
 ## Database Schema
 

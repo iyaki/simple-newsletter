@@ -14,14 +14,11 @@ use SimpleNewsletter\Data\Post;
 
 final readonly class Feeds
 {
-    /**
-     * Consecutive delivery fetch/parse failures after which a feed is
-     * quarantined: skipped for a day between retry probes, so a permanently
-     * broken feed costs one escalation instead of hourly error noise.
-     */
-    public const int QUARANTINE_THRESHOLD = 24;
+    /** Extra hourly attempts after a failed delivery fetch, before falling back to the daily slot. */
+    public const int HOURLY_RETRIES = 3;
 
-    private const int QUARANTINE_RETRY_INTERVAL = 86_400;
+    /** Consecutive failures (first day's 4, then one a day) at which a feed is reported as broken. */
+    public const int ESCALATION_THRESHOLD = 7;
 
     public function __construct(
         private FeedsDAO $feedsDAO,
@@ -59,11 +56,7 @@ final readonly class Feeds
      */
     public function getScheduled(\DateTimeImmutable $datetime): array
     {
-        return $this->feedsDAO->getScheduled(
-            $datetime,
-            self::QUARANTINE_THRESHOLD,
-            $datetime->getTimestamp() - self::QUARANTINE_RETRY_INTERVAL,
-        );
+        return $this->feedsDAO->getScheduled($datetime, self::HOURLY_RETRIES);
     }
 
     /** @throws EndUserException */

@@ -456,9 +456,13 @@ it('logs the first fetch failure as an expected condition, not an operational er
 });
 
 /**
+ * Run one delivery whose fetch fails for the $consecutiveFailures-th time.
+ *
+ * @return array{log: string, events: list<\Sentry\Event>}
  * @throws \Random\RandomException
  */
-it('stays silent on repeat fetch failures below the quarantine threshold', function (): void {
+function deliver_failing_feed(int $consecutiveFailures): array
+{
     /** @var Feeds&\Mockery\MockInterface $feeds */
     $feeds = \Mockery::mock(Feeds::class);
     /** @var SubscriptionsDAO&\Mockery\MockInterface $subscriptionsDAO */
@@ -467,45 +471,72 @@ it('stays silent on repeat fetch failures below the quarantine threshold', funct
     $newsletter = \Mockery::mock(Newsletter::class);
 
     $datetime = new DateTimeImmutable();
-    $scheduledFeed = new Feed(new FeedMetadata('https://example.com/feed', 'Feed', 'https://example.com', $datetime));
+    $uri = 'https://feeds.example.org/private/s3cret-token';
+    $scheduledFeed = new Feed(new FeedMetadata($uri, 'Feed', 'https://example.com', $datetime));
 
-    $feeds->shouldReceive('getScheduled')->once()->with($datetime)->andReturn([$scheduledFeed]);
-    $feeds->shouldReceive('retrieveWithPosts')->once()->with($scheduledFeed)
-        ->andThrow(new EndUserException('This doesn\'t appear to be a valid RSS or Atom feed.'));
-    $feeds->shouldReceive('recordFailedFetch')->once()->with($scheduledFeed)->andReturn(17);
+    $feeds->shouldReceive('getScheduled')->once()->andReturn([$scheduledFeed]);
+    $feeds->shouldReceive('retrieveWithPosts')->once()->andThrow(new EndUserException('The feed could not be loaded.'));
+    $feeds->shouldReceive('recordFailedFetch')->once()->andReturn($consecutiveFailures);
     $newsletter->shouldNotReceive('sendPostsToSubscribers');
+    $feeds->shouldNotReceive('updateLastSentPost');
 
-    $log = with_captured_error_log(function () use ($subscriptionsDAO, $feeds, $newsletter, $datetime): void {
-        (new NewsletterDelivery($subscriptionsDAO, $feeds, $newsletter))->sendScheduled($datetime);
-    });
+    $events = [];
+    \Sentry\init([
+        'dsn' => 'https://public@sentry.example.com/1',
+        'default_integrations' => false,
+        'before_send' => static function (\Sentry\Event $event) use (&$events): ?\Sentry\Event {
+            $events[] = $event;
 
-    expect($log)->toEqual('');
+            return null;
+        },
+    ]);
+
+    try {
+        $log = with_captured_error_log(function () use ($subscriptionsDAO, $feeds, $newsletter, $datetime): void {
+            (new NewsletterDelivery($subscriptionsDAO, $feeds, $newsletter))->sendScheduled($datetime);
+        });
+    } finally {
+        \Sentry\init(['dsn' => null]);
+    }
+
+    return ['log' => $log, 'events' => $events];
+}
+
+it('keeps the first failure in the server log while hourly retries remain', function (): void {
+    $result = deliver_failing_feed(1);
+
+    expect($result['log'])->toContain('failed to fetch or parse')
+        ->and($result['log'])->toContain('https://feeds.example.org/private/s3cret-token')
+        ->and($result['events'])->toBeEmpty();
 });
 
-/**
- * @throws \Random\RandomException
- */
-it('escalates exactly once at the quarantine threshold', function (): void {
-    /** @var Feeds&\Mockery\MockInterface $feeds */
-    $feeds = \Mockery::mock(Feeds::class);
-    /** @var SubscriptionsDAO&\Mockery\MockInterface $subscriptionsDAO */
-    $subscriptionsDAO = \Mockery::mock(SubscriptionsDAO::class);
-    /** @var Newsletter&\Mockery\MockInterface $newsletter */
-    $newsletter = \Mockery::mock(Newsletter::class);
+/** @throws \Random\RandomException */
+it('stays silent between the milestones', function (): void {
+    foreach ([2, 3, 5, 6, 8, 17] as $failures) {
+        $result = deliver_failing_feed($failures);
 
-    $datetime = new DateTimeImmutable();
-    $scheduledFeed = new Feed(new FeedMetadata('https://example.com/feed', 'Feed', 'https://example.com', $datetime));
+        expect($result['log'])->toEqual('', "failure #{$failures}")
+            ->and($result['events'])->toBeEmpty("failure #{$failures}");
+    }
+});
 
-    $feeds->shouldReceive('getScheduled')->once()->with($datetime)->andReturn([$scheduledFeed]);
-    $feeds->shouldReceive('retrieveWithPosts')->once()->with($scheduledFeed)
-        ->andThrow(new EndUserException('The feed could not be loaded.'));
-    $feeds->shouldReceive('recordFailedFetch')->once()->with($scheduledFeed)->andReturn(Feeds::QUARANTINE_THRESHOLD);
-    $newsletter->shouldNotReceive('sendPostsToSubscribers');
+/** @throws \Random\RandomException */
+it('warns Sentry once the hourly retries are spent, tagged with the feed host only', function (): void {
+    $events = deliver_failing_feed(4)['events'];
+    $event = $events[0] ?? null;
 
-    $log = with_captured_error_log(function () use ($subscriptionsDAO, $feeds, $newsletter, $datetime): void {
-        (new NewsletterDelivery($subscriptionsDAO, $feeds, $newsletter))->sendScheduled($datetime);
-    });
+    expect($events)->toHaveCount(1)
+        ->and($event?->getLevel()?->__toString())->toBe('warning')
+        ->and($event?->getTags())->toBe(['feed_host' => 'feeds.example.org']);
+});
 
-    expect($log)->toContain('quarantined')
-        ->and($log)->toContain('retrying daily');
+/** @throws \Random\RandomException */
+it('reports a persistently broken feed to Sentry as an error, tagged with its host', function (): void {
+    $events = deliver_failing_feed(7)['events'];
+    $event = $events[0] ?? null;
+
+    // null level: a captured exception, which Sentry records as an error
+    expect($events)->toHaveCount(1)
+        ->and($event?->getLevel())->toBeNull()
+        ->and($event?->getTags())->toBe(['feed_host' => 'feeds.example.org']);
 });
