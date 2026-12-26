@@ -456,12 +456,13 @@ it('logs the first fetch failure as an expected condition, not an operational er
 });
 
 /**
- * Run one delivery whose fetch fails for the $consecutiveFailures-th time.
+ * Run one delivery whose fetch fails for the $consecutiveFailures-th time,
+ * with an external feed failure unless another one is given.
  *
  * @return array{log: string, events: list<\Sentry\Event>}
  * @throws \Random\RandomException
  */
-function deliver_failing_feed(int $consecutiveFailures): array
+function deliver_failing_feed(int $consecutiveFailures, ?\Throwable $failure = null): array
 {
     /** @var Feeds&\Mockery\MockInterface $feeds */
     $feeds = \Mockery::mock(Feeds::class);
@@ -475,7 +476,7 @@ function deliver_failing_feed(int $consecutiveFailures): array
     $scheduledFeed = new Feed(new FeedMetadata($uri, 'Feed', 'https://example.com', $datetime));
 
     $feeds->shouldReceive('getScheduled')->once()->andReturn([$scheduledFeed]);
-    $feeds->shouldReceive('retrieveWithPosts')->once()->andThrow(new EndUserException('The feed could not be loaded.'));
+    $feeds->shouldReceive('retrieveWithPosts')->once()->andThrow($failure ?? new EndUserException('The feed could not be loaded.'));
     $feeds->shouldReceive('recordFailedFetch')->once()->andReturn($consecutiveFailures);
     $newsletter->shouldNotReceive('sendPostsToSubscribers');
     $feeds->shouldNotReceive('updateLastSentPost');
@@ -502,7 +503,7 @@ function deliver_failing_feed(int $consecutiveFailures): array
     return ['log' => $log, 'events' => $events];
 }
 
-it('keeps the first failure in the server log while hourly retries remain', function (): void {
+it('keeps an external feed failure in the server log only', function (): void {
     $result = deliver_failing_feed(1);
 
     expect($result['log'])->toContain('failed to fetch or parse')
@@ -512,7 +513,7 @@ it('keeps the first failure in the server log while hourly retries remain', func
 
 /** @throws \Random\RandomException */
 it('stays silent between the milestones', function (): void {
-    foreach ([2, 3, 5, 6, 8, 17] as $failures) {
+    foreach ([2, 3, 4, 5, 6, 8, 17] as $failures) {
         $result = deliver_failing_feed($failures);
 
         expect($result['log'])->toEqual('', "failure #{$failures}")
@@ -521,22 +522,35 @@ it('stays silent between the milestones', function (): void {
 });
 
 /** @throws \Random\RandomException */
-it('warns Sentry once the hourly retries are spent, tagged with the feed host only', function (): void {
-    $events = deliver_failing_feed(4)['events'];
-    $event = $events[0] ?? null;
-
-    expect($events)->toHaveCount(1)
-        ->and($event?->getLevel()?->__toString())->toBe('warning')
-        ->and($event?->getTags())->toBe(['feed_host' => 'feeds.example.org']);
-});
-
-/** @throws \Random\RandomException */
-it('reports a persistently broken feed to Sentry as an error, tagged with its host', function (): void {
+it('reports a persistently broken feed to Sentry as its own issue', function (): void {
     $events = deliver_failing_feed(7)['events'];
     $event = $events[0] ?? null;
 
     // null level: a captured exception, which Sentry records as an error
     expect($events)->toHaveCount(1)
         ->and($event?->getLevel())->toBeNull()
-        ->and($event?->getTags())->toBe(['feed_host' => 'feeds.example.org']);
+        ->and($event?->getTags())->toBe(['feed_host' => 'feeds.example.org'])
+        ->and($event?->getFingerprint())->toBe([
+            'feed-broken',
+            \hash('sha256', 'https://feeds.example.org/private/s3cret-token'),
+        ]);
+});
+
+/** @throws \Random\RandomException */
+it('reports a bug hit while fetching straight away, on any attempt', function (): void {
+    foreach ([1, 3] as $failures) {
+        $events = deliver_failing_feed($failures, new \TypeError('title must be of type string'))['events'];
+        $event = $events[0] ?? null;
+
+        expect($events)->toHaveCount(1, "failure #{$failures}")
+            ->and($event?->getExceptions()[0]?->getType())->toBe(\TypeError::class)
+            ->and($event?->getTags())->toBe(['feed_host' => 'feeds.example.org']);
+    }
+});
+
+/** @throws \Random\RandomException */
+it('reports a database failure wrapped as a user-facing error straight away', function (): void {
+    $failure = new EndUserException('A technical error occurred.', 0, new \PDOException('database is locked'));
+
+    expect(deliver_failing_feed(1, $failure)['events'])->toHaveCount(1);
 });
