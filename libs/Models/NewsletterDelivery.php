@@ -78,10 +78,12 @@ final readonly class NewsletterDelivery
     }
 
     /**
-     * Fetch/parse failures are external conditions (site moved, broken XML,
-     * redirect to a private host), not app bugs: server log on the first
-     * failure, a warning once the hourly retries are spent, one error at the
-     * escalation threshold, silence otherwise.
+     * External fetch/parse failures (site moved, broken XML, redirect to a
+     * private host) arrive as non-technical EndUserException: server log on the
+     * first one, nothing for Sentry. Anything else is a bug or our own
+     * infrastructure and is reported on every attempt. A feed reaching the
+     * escalation threshold is reported once, as its own Sentry issue, because
+     * its subscribers are no longer receiving anything.
      *
      * @throws EndUserException when the failure counter itself cannot be written
      */
@@ -89,15 +91,17 @@ final readonly class NewsletterDelivery
     {
         $consecutiveFailures = $this->feeds->recordFailedFetch($scheduledFeed);
 
-        if ($consecutiveFailures === 1) {
-            \error_log(\sprintf('Feed %s failed to fetch or parse; retrying hourly: %s', $scheduledFeed->getUri(), $fetchFailure->getMessage()));
-        } elseif ($consecutiveFailures === Feeds::HOURLY_RETRIES + 1) {
-            ErrorReporter::expected(
-                \sprintf('Feed %s still failing after the hourly retries; trying once a day: %s', $scheduledFeed->getUri(), $fetchFailure->getMessage()),
+        if (! $fetchFailure instanceof EndUserException || $fetchFailure->isTechnical()) {
+            ErrorReporter::report(
+                \sprintf('Unexpected error fetching feed %s: %s', $scheduledFeed->getUri(), $fetchFailure->getMessage()),
                 $fetchFailure,
                 self::feedTags($scheduledFeed),
             );
-        } elseif ($consecutiveFailures === Feeds::ESCALATION_THRESHOLD) {
+        } elseif ($consecutiveFailures === 1) {
+            \error_log(\sprintf('Feed %s failed to fetch or parse; retrying hourly: %s', $scheduledFeed->getUri(), $fetchFailure->reason()));
+        }
+
+        if ($consecutiveFailures === Feeds::ESCALATION_THRESHOLD) {
             ErrorReporter::report(
                 \sprintf(
                     'Feed %s failed %d consecutive fetches; probably broken — still retrying daily',
@@ -106,6 +110,7 @@ final readonly class NewsletterDelivery
                 ),
                 $fetchFailure,
                 self::feedTags($scheduledFeed),
+                ['feed-broken', \hash('sha256', $scheduledFeed->getUri())],
             );
         }
     }

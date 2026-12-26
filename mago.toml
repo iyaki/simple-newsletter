@@ -5,7 +5,8 @@ php-version = "8.5.0"
 [source]
 workspace = "."
 paths = ["bin", "config", "libs", "public"]
-includes = ["vendor"]
+# tests are listed so that a staged test file resolves the helpers next to it
+includes = ["vendor", "tests"]
 excludes = []
 
 [formatter]

@@ -44,6 +44,12 @@ test('fetchNew wraps invalid feed content in EndUserException', function (): voi
         ->toThrow(EndUserException::class);
 })->group('integration');
 
+test('an undecodable response is reported as a feed load failure', function (): void {
+    $importer = new FeedImporterLaminas();
+    expect(fn () => $importer->fetchNew(FEED_TEST_BASE . '/broken-gzip.php'))
+        ->toThrow(EndUserException::class, 'The feed could not be loaded');
+})->group('integration');
+
 test('fetchWithPosts drops entries whose permalink scheme is not http(s)', function (): void {
     $importer = new FeedImporterLaminas();
     $metadata = new FeedMetadata(FEED_TEST_BASE . '/hostile.xml', 'Test', 'test', new \DateTimeImmutable());

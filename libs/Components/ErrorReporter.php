@@ -11,33 +11,38 @@ namespace SimpleNewsletter\Components;
  */
 final class ErrorReporter
 {
-    /** @param array<string, string> $tags */
-    public static function report(string $message, ?\Throwable $error = null, array $tags = []): void
+    /**
+     * @param array<string, string> $tags
+     * @param list<string> $fingerprint overrides Sentry's stack-trace grouping when not empty
+     */
+    public static function report(string $message, ?\Throwable $error = null, array $tags = [], array $fingerprint = []): void
     {
         \error_log($message);
         // A captured exception keeps Sentry's error level; a bare message is a warning.
-        self::capture($message, $error, $error === null ? \Sentry\Severity::warning() : null, $tags);
+        self::capture($message, $error, $error === null ? \Sentry\Severity::warning() : null, $tags, $fingerprint);
     }
 
     /**
      * For handled failures that are by design (external/user conditions the
      * app already copes with): same visibility, but warning-level in Sentry
      * so the error stream stays reserved for things needing action.
-     *
-     * @param array<string, string> $tags
      */
-    public static function expected(string $message, ?\Throwable $error = null, array $tags = []): void
+    public static function expected(string $message, ?\Throwable $error = null): void
     {
         \error_log($message);
-        self::capture($message, $error, \Sentry\Severity::warning(), $tags);
+        self::capture($message, $error, \Sentry\Severity::warning());
     }
 
-    /** @param array<string, string> $tags */
-    private static function capture(string $message, ?\Throwable $error, ?\Sentry\Severity $level, array $tags): void
+    /**
+     * @param array<string, string> $tags
+     * @param list<string> $fingerprint
+     */
+    private static function capture(string $message, ?\Throwable $error, ?\Sentry\Severity $level, array $tags = [], array $fingerprint = []): void
     {
-        \Sentry\withScope(static function (\Sentry\State\Scope $scope) use ($message, $error, $level, $tags): void {
+        \Sentry\withScope(static function (\Sentry\State\Scope $scope) use ($message, $error, $level, $tags, $fingerprint): void {
             $scope->setLevel($level);
             $scope->setTags($tags);
+            $scope->setFingerprint($fingerprint);
 
             if ($error !== null) {
                 \Sentry\captureException($error);

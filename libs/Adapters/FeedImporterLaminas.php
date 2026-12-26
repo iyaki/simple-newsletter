@@ -114,22 +114,16 @@ final readonly class FeedImporterLaminas
                 0,
                 $feedException,
             );
-        } catch (\Laminas\Http\Client\Adapter\Exception\RuntimeException $adapterException) {
-            // Connection refused, timeout, budget breach, refused destination:
-            // collapse every transport failure into the generic load-failure so
-            // the response does not reveal internal target state.
+        } catch (\Laminas\Http\Exception\ExceptionInterface|\Laminas\Uri\Exception\ExceptionInterface|\Laminas\Feed\Exception\ExceptionInterface $fetchException) {
+            // Connection refused, timeout, budget breach, refused destination,
+            // garbled or undecodable response, bad redirect: all the origin's
+            // doing. One generic load-failure so the response does not reveal
+            // internal target state.
+            \assert($fetchException instanceof \Throwable); // Laminas interfaces do not extend it
             throw new EndUserException(
                 'The feed could not be loaded. Please check the URL and try again.',
                 0,
-                $adapterException,
-            );
-        } catch (\Laminas\Http\Exception\InvalidArgumentException $malformedResponse) {
-            // The URI already passed PrivateAddressGuard; this is the origin
-            // answering with something that is not an HTTP response.
-            throw new EndUserException(
-                'The feed could not be loaded. Please check the URL and try again.',
-                0,
-                $malformedResponse,
+                $fetchException,
             );
         }
     }
