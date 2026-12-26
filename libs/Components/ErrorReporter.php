@@ -11,30 +11,33 @@ namespace SimpleNewsletter\Components;
  */
 final class ErrorReporter
 {
-    public static function report(string $message, ?\Throwable $error = null): void
+    /** @param array<string, string> $tags */
+    public static function report(string $message, ?\Throwable $error = null, array $tags = []): void
     {
         \error_log($message);
-
-        if ($error !== null) {
-            \Sentry\captureException($error);
-
-            return;
-        }
-
-        \Sentry\captureMessage($message, \Sentry\Severity::warning());
+        // A captured exception keeps Sentry's error level; a bare message is a warning.
+        self::capture($message, $error, $error === null ? \Sentry\Severity::warning() : null, $tags);
     }
 
     /**
      * For handled failures that are by design (external/user conditions the
      * app already copes with): same visibility, but warning-level in Sentry
      * so the error stream stays reserved for things needing action.
+     *
+     * @param array<string, string> $tags
      */
-    public static function expected(string $message, ?\Throwable $error = null): void
+    public static function expected(string $message, ?\Throwable $error = null, array $tags = []): void
     {
         \error_log($message);
+        self::capture($message, $error, \Sentry\Severity::warning(), $tags);
+    }
 
-        \Sentry\withScope(static function (\Sentry\State\Scope $scope) use ($message, $error): void {
-            $scope->setLevel(\Sentry\Severity::warning());
+    /** @param array<string, string> $tags */
+    private static function capture(string $message, ?\Throwable $error, ?\Sentry\Severity $level, array $tags): void
+    {
+        \Sentry\withScope(static function (\Sentry\State\Scope $scope) use ($message, $error, $level, $tags): void {
+            $scope->setLevel($level);
+            $scope->setTags($tags);
 
             if ($error !== null) {
                 \Sentry\captureException($error);

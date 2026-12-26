@@ -138,8 +138,7 @@ test(
         expect($result)->toHaveCount(2);
         $feedsDAO->shouldHaveReceived('getScheduled', [
             $datetime,
-            Feeds::QUARANTINE_THRESHOLD,
-            $datetime->getTimestamp() - 86_400,
+            Feeds::HOURLY_RETRIES,
         ]);
     },
 );

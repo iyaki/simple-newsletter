@@ -89,8 +89,8 @@ final readonly class Newsletter
         }
 
         // Whole-batch failure must not silently drop the digest: rethrow so
-        // the caller quarantines this feed, skips the watermark advance, and
-        // the feed is retried at its next scheduled slot. The message carries
+        // the caller reports it, skips the watermark advance, and the feed is
+        // retried at its next scheduled slot. The message carries
         // the technical reason — this exception never reaches end users, only
         // cron logs and Sentry.
         if ($delivered === 0 && $subscriptions !== [] && $lastFailure !== null) {

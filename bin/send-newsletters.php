@@ -39,7 +39,7 @@ require __DIR__ . '/../libs/bootstrap.php';
     } catch (\Throwable $throwable) {
         ErrorReporter::report('Newsletter delivery failed: ' . $throwable->getMessage(), $throwable);
 
-        // Per-feed failures are already quarantined inside NewsletterDelivery,
+        // Per-feed failures are already handled inside NewsletterDelivery,
         // so anything reaching here aborted the whole run: fail the cron.
         exit(1);
     }

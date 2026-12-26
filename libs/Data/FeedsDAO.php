@@ -119,10 +119,12 @@ final class FeedsDAO
     }
 
     /**
+     * Feeds due at this hour, plus recently failing ones still owed an hourly retry.
+     *
      * @return Feed[]
      * @throws EndUserException
      */
-    public function getScheduled(\DateTimeImmutable $datetime, int $quarantineThreshold, int $retryBefore): array
+    public function getScheduled(\DateTimeImmutable $datetime, int $hourlyRetries): array
     {
         try {
             $stmt = $this->db->prepare(<<<SQL
@@ -131,12 +133,10 @@ final class FeedsDAO
                 INNER JOIN
                     subscriptions s ON s.feed_uri = f.uri
                 WHERE
-                    trigger_hour = :trigger_hour
-                AND s.active = 1
+                    s.active = 1
                 AND (
-                    f.consecutive_failures < :quarantine_threshold
-                    OR f.last_fetch_attempt IS NULL
-                    OR f.last_fetch_attempt <= :retry_before
+                    trigger_hour = :trigger_hour
+                    OR f.consecutive_failures BETWEEN 1 AND :hourly_retries
                 )
                 SQL);
             if ($stmt === false) {
@@ -145,8 +145,7 @@ final class FeedsDAO
 
             $stmt->execute([
                 'trigger_hour' => (int) $datetime->format('H'),
-                'quarantine_threshold' => $quarantineThreshold,
-                'retry_before' => $retryBefore,
+                'hourly_retries' => $hourlyRetries,
             ]);
 
             /** @var array<array{uri: string, title: string, link: string, last_update: string, last_sent_post_uri: ?string}> $results */

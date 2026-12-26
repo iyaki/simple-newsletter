@@ -99,7 +99,7 @@ test('getScheduled returns feeds for matching trigger hour with active subscript
     $subStmt = $db->prepare('INSERT INTO subscriptions (feed_uri, email, active) VALUES (?, ?, ?)');
     \assert($subStmt instanceof \PDOStatement, 'subStmt should be prepared');
     $subStmt->execute(['https://scheduled.example.com/feed', 'subscriber@example.com', 1]);
-    $results = $dao->getScheduled(new \DateTimeImmutable('2024-01-01 12:00:00'), 24, \time() - 86400);
+    $results = $dao->getScheduled(new \DateTimeImmutable('2024-01-01 12:00:00'), 3);
     \assert($results[0] !== null, 'first result should exist');
     expect($results[0]->metadata->uri)->toEqual('https://scheduled.example.com/feed');
 });
@@ -107,7 +107,7 @@ test('getScheduled returns feeds for matching trigger hour with active subscript
 test('getScheduled returns empty array when no feeds match', function () use (&$dao): void {
     \assert($dao instanceof FeedsDAO);
     /** @var array<int, \SimpleNewsletter\Data\Feed> $results */
-    $results = $dao->getScheduled(new \DateTimeImmutable('2024-01-01 03:00:00'), 24, \time() - 86_400);
+    $results = $dao->getScheduled(new \DateTimeImmutable('2024-01-01 03:00:00'), 3);
     expect($results)->toBeEmpty();
 });
 
@@ -126,36 +126,35 @@ test('recordFailedFetch counts consecutive failures and resetFetchFailures clear
     expect($dao->recordFailedFetch('https://example.com/feed', new \DateTimeImmutable()))->toBe(1);
 });
 
-test('getScheduled hides freshly quarantined feeds but lets stale ones retry', function () use (&$db, &$dao): void {
+test('getScheduled retries recently failing feeds every hour, then only at their trigger hour', function () use (&$db, &$dao): void {
     \assert($dao instanceof FeedsDAO);
     \assert($db instanceof \PDO);
-    $datetime = new \DateTimeImmutable('2024-01-01 05:00:00');
-    $now = $datetime->getTimestamp();
-    $hour = (int) $datetime->format('H');
-    $insert = $db->prepare('INSERT INTO feeds (uri, title, link, last_update, trigger_hour, consecutive_failures, last_fetch_attempt) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    $insert = $db->prepare('INSERT INTO feeds (uri, title, link, last_update, trigger_hour, consecutive_failures) VALUES (?, ?, ?, ?, ?, ?)');
     \assert($insert instanceof \PDOStatement, 'insert should be prepared');
-    // healthy feed
-    $insert->execute(['https://a.example.com/feed', 'A', 'https://a.example.com', $now, $hour, 0, null]);
-    // quarantined feed, last attempt 1h ago: must stay hidden
-    $insert->execute(['https://b.example.com/feed', 'B', 'https://b.example.com', $now, $hour, 24, $now - 3_600]);
-    // quarantined feed, last attempt 25h ago: due for the daily retry probe
-    $insert->execute(['https://c.example.com/feed', 'C', 'https://c.example.com', $now, $hour, 30, $now - 90_000]);
-    // just under the threshold: never hidden
-    $insert->execute(['https://d.example.com/feed', 'D', 'https://d.example.com', $now, $hour, 23, $now - 60]);
-
-    $subStmt = $db->prepare('INSERT INTO subscriptions (feed_uri, email, active) VALUES (?, ?, ?)');
-    \assert($subStmt instanceof \PDOStatement, 'subStmt should be prepared');
-    foreach (['a', 'b', 'c', 'd'] as $slug) {
-        $subStmt->execute(["https://{$slug}.example.com/feed", 'subscriber@example.com', 1]);
+    $subscribe = $db->prepare('INSERT INTO subscriptions (feed_uri, email, active) VALUES (?, ?, ?)');
+    \assert($subscribe instanceof \PDOStatement, 'subscribe should be prepared');
+    // title => [trigger_hour, consecutive_failures]; the run below is at 05:00
+    $feeds = [
+        'due-healthy' => [5, 0],
+        'due-long-broken' => [5, 30],
+        'offhour-healthy' => [9, 0],
+        'offhour-first-retry' => [9, 1],
+        'offhour-last-retry' => [9, 3],
+        'offhour-retries-spent' => [9, 4],
+    ];
+    foreach ($feeds as $title => [$hour, $failures]) {
+        $insert->execute(["https://{$title}.example.com/feed", $title, 'https://example.com', 0, $hour, $failures]);
+        $subscribe->execute(["https://{$title}.example.com/feed", 'subscriber@example.com', 1]);
     }
 
-    $results = $dao->getScheduled($datetime, 24, $now - 86_400);
-    $uris = \array_map(static fn (Feed $feed): string => $feed->metadata->uri, $results);
+    $results = $dao->getScheduled(new \DateTimeImmutable('2024-01-01 05:00:00'), 3);
+    $titles = \array_map(static fn (Feed $feed): string => $feed->metadata->title, $results);
 
-    expect($uris)->toEqual([
-        'https://a.example.com/feed',
-        'https://c.example.com/feed',
-        'https://d.example.com/feed',
+    expect($titles)->toEqualCanonicalizing([
+        'due-healthy',
+        'due-long-broken',
+        'offhour-first-retry',
+        'offhour-last-retry',
     ]);
 });
 
